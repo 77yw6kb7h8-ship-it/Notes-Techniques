@@ -31,9 +31,11 @@ function creer(balise, props = {}, ...enfants) {
   return el;
 }
 
-const accorder = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+/** « 0 code » en français, « 0 codes » en anglais. */
+const accorder = (n, modele) => t(n > 1 || (n === 0 && langue === "en") ? `${modele}s` : modele, n);
+const traduire = (message) => t(message.texte, ...message.valeurs);
 const sansAccent = (t) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-const adresse = (note) => "/note/" + note.fichier.split("/").map(encodeURIComponent).join("/");
+const adresse = (note) => "note/" + note.fichier.split("/").map(encodeURIComponent).join("/");
 
 async function appeler(chemin, corps) {
   const options = corps && {
@@ -45,10 +47,10 @@ async function appeler(chemin, corps) {
   try {
     reponse = await fetch(chemin, options);
   } catch {
-    throw new Error("L'application ne répond plus. Relancez-la, puis rechargez la page.");
+    throw new Error(t("L'application ne répond plus. Relancez-la, puis rechargez la page."));
   }
   const resultat = await reponse.json();
-  if (!reponse.ok) throw new Error(resultat.erreur);
+  if (!reponse.ok) throw new Error(traduire(resultat.erreur));
   return resultat;
 }
 
@@ -89,13 +91,13 @@ function chercher() {
     const base = code?.slice(0, 5);
     if (!resultats.length && code?.length > 5) {
       resultats = parCode(base);
-      if (resultats.length) message = `Aucune note pour ${code}. Voici celles du code ${base}.`;
+      if (resultats.length) message = t("Aucune note pour {0}. Voici celles du code {1}.", code, base);
     }
     if (!resultats.length) {
-      message = code ? `Aucune note pour ${code} dans ce dossier.` : `Aucun code ni titre ne correspond à « ${saisie} ».`;
+      message = code ? t("Aucune note pour {0} dans ce dossier.", code) : t("Aucun code ni titre ne correspond à « {0} ».", saisie);
       if (code?.length >= 5) proposer = code;
     } else if (!message && resultats.length > MAX_RESULTATS) {
-      message = `${resultats.length} notes correspondent. Continuez la saisie pour préciser.`;
+      message = t("{0} notes correspondent. Continuez la saisie pour préciser.", resultats.length);
     }
   }
 
@@ -103,7 +105,7 @@ function chercher() {
   zone.replaceChildren(creer("span", { textContent: message }));
   if (proposer && donnees.local && donnees.notes.length) {
     zone.append(creer("button", {
-      type: "button", className: "plein", textContent: `Associer un fichier à ${proposer}`,
+      type: "button", className: "plein", textContent: t("Associer un fichier à {0}", proposer),
       onclick: () => ouvrirReference(proposer),
     }));
   }
@@ -126,7 +128,7 @@ function afficherResultats() {
 
 function cellules({ note, code }) {
   return [
-    creer("span", { className: "code", textContent: code || "Aucun" }),
+    creer("span", { className: "code", textContent: code || t("Aucun") }),
     creer("span", { className: "titre", textContent: note.titre, title: note.fichier }),
     creer("span", { className: "ext", textContent: note.ext.toUpperCase() }),
   ];
@@ -143,7 +145,7 @@ function lire(liste, rang) {
   $("lecteur-code").textContent = code;
   $("lecteur-titre").textContent = note.titre;
   $("defile").hidden = liste.length < 2;
-  $("rang").textContent = `${rang + 1} sur ${liste.length}`;
+  $("rang").textContent = t("{0} sur {1}", rang + 1, liste.length);
   $("precedente").disabled = $("suivante").disabled = false;
   afficherApercu(note);
   if (!$("lecteur").open) $("lecteur").showModal();
@@ -156,9 +158,16 @@ function lire(liste, rang) {
 function afficherApercu(note) {
   const zone = $("apercu");
   const url = adresse(note);
-  zone.scrollTop = 0;
-  if (["pdf", "html", "htm"].includes(note.ext)) {
-    zone.replaceChildren(creer("iframe", { src: url, title: note.titre }));
+  fermerPdf();
+  zone.scrollTo(0, 0);
+  if (note.ext === "pdf" && TACTILE) {
+    afficherPdf(zone, url);
+  } else if (["pdf", "html", "htm"].includes(note.ext)) {
+    const cadre = creer("iframe", { title: note.titre });
+    // Une note HTML ne peut ni exécuter de script ni toucher à l'application.
+    if (note.ext !== "pdf") cadre.sandbox = "";
+    cadre.src = url;
+    zone.replaceChildren(cadre);
   } else if (["png", "jpg", "jpeg", "webp", "gif"].includes(note.ext)) {
     zone.replaceChildren(creer("img", { src: url, alt: note.titre }));
   } else if (["md", "txt"].includes(note.ext)) {
@@ -167,15 +176,99 @@ function afficherApercu(note) {
     fetch(url)
       .then((r) => (r.ok ? r.text() : Promise.reject()))
       .then((t) => page.append(...(note.ext === "md" ? miseEnForme(t) : [creer("pre", { textContent: t })])))
-      .catch(() => page.append("Cette note n'a pas pu être lue. Elle a peut-être été déplacée."));
+      .catch(() => page.append(t("Cette note n'a pas pu être lue. Elle a peut-être été déplacée.")));
   } else {
     const action = donnees.local
-      ? creer("button", { type: "button", className: "plein", textContent: "Ouvrir le fichier", onclick: ouvrirAilleurs })
-      : creer("a", { className: "plein", textContent: "Télécharger", href: url, download: note.fichier.split("/").pop() });
+      ? creer("button", { type: "button", className: "plein", textContent: t("Ouvrir le fichier"), onclick: ouvrirAilleurs })
+      : creer("a", { className: "plein", textContent: t("Télécharger"), href: url, download: note.fichier.split("/").pop() });
     zone.replaceChildren(creer("div", { className: "sans-apercu" },
-      creer("p", { textContent: `Les fichiers ${note.ext.toUpperCase()} s'ouvrent dans leur application.` }), action));
+      creer("p", { textContent: t("Les fichiers {0} s'ouvrent dans leur application.", note.ext.toUpperCase()) }), action));
   }
 }
+
+/* PDF sur écran tactile : Safari n'affiche que la première page d'un PDF intégré, on dessine donc les pages */
+
+const TACTILE = matchMedia("(pointer: coarse)").matches;
+const ZOOMS = [1, 1.5, 2, 3];
+let pdf = null;
+
+function fermerPdf() {
+  pdf?.observateur?.disconnect();
+  pdf?.chargement?.destroy();
+  pdf = null;
+  $("zoom").hidden = true;
+}
+
+async function afficherPdf(zone, url) {
+  const courant = (pdf = { zoom: 0 });
+  zone.replaceChildren(creer("p", { className: "attente", textContent: t("Chargement de la note…") }));
+  try {
+    const [lib, reponse] = await Promise.all([import("./pdf.mjs"), fetch(url)]);
+    if (!reponse.ok) throw new Error(reponse.status);
+    const data = await reponse.arrayBuffer();
+    if (pdf !== courant) return;
+    lib.GlobalWorkerOptions.workerSrc = new URL("pdf.worker.mjs", document.baseURI).href;
+    courant.chargement = lib.getDocument({ data, wasmUrl: new URL("./", document.baseURI).href });
+    const doc = await courant.chargement.promise;
+    const pages = creer("div", { className: "pages" });
+    // Seules les pages proches de l'écran sont dessinées : l'iPhone limite la mémoire des images.
+    courant.observateur = new IntersectionObserver((vues) => vues.forEach((v) => {
+      if (v.isIntersecting) dessiner(v.target);
+      else v.target.replaceChildren();
+    }), { root: zone, rootMargin: "800px 0px" });
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      if (pdf !== courant) return;
+      const { width, height } = page.getViewport({ scale: 1 });
+      const el = creer("div", { className: "page", page });
+      el.style.aspectRatio = `${width} / ${height}`;
+      el.setAttribute("role", "img");
+      el.setAttribute("aria-label", t("Page {0} sur {1}", n, doc.numPages));
+      pages.append(el);
+      if (n === 1) zone.replaceChildren(pages);
+      courant.observateur.observe(el);
+    }
+    $("zoom").hidden = false;
+    reglerZoom(0);
+  } catch {
+    if (pdf === courant) {
+      zone.replaceChildren(creer("p", { className: "attente", textContent: navigator.onLine
+        ? t("Cette note n'a pas pu être lue. Elle a peut-être été déplacée.")
+        : t("Cette note n'est pas disponible hors connexion. Ouvrez-la une première fois avec du réseau.") }));
+    }
+  }
+}
+
+async function dessiner(el) {
+  const base = el.page.getViewport({ scale: 1 });
+  const largeur = Math.min(el.clientWidth * Math.min(devicePixelRatio, 3), 3000);
+  const viewport = el.page.getViewport({ scale: largeur / base.width });
+  const canvas = creer("canvas", { width: Math.round(viewport.width), height: Math.round(viewport.height) });
+  el.dessin = canvas;
+  try {
+    await el.page.render({ canvas, viewport }).promise;
+    if (el.dessin === canvas) el.replaceChildren(canvas);
+  } catch { /* note fermée pendant le dessin */ }
+}
+
+function reglerZoom(pas) {
+  const zone = $("apercu");
+  const pages = zone.querySelector(".pages");
+  if (!pdf || !pages) return;
+  const avant = ZOOMS[pdf.zoom];
+  pdf.zoom = Math.max(0, Math.min(ZOOMS.length - 1, pdf.zoom + pas));
+  const rapport = ZOOMS[pdf.zoom] / avant;
+  // Le centre de l'écran reste en place quand on change d'échelle.
+  const x = (zone.scrollLeft + zone.clientWidth / 2) * rapport - zone.clientWidth / 2;
+  const y = (zone.scrollTop + zone.clientHeight / 2) * rapport - zone.clientHeight / 2;
+  pages.style.width = `${ZOOMS[pdf.zoom] * 100}%`;
+  if (pas) zone.scrollTo(x, y);
+  $("reduire").disabled = pdf.zoom === 0;
+  $("agrandir").disabled = pdf.zoom === ZOOMS.length - 1;
+  if (pas) pages.querySelectorAll(".page").forEach((el) => { if (el.firstChild) dessiner(el); });
+}
+$("reduire").onclick = () => reglerZoom(-1);
+$("agrandir").onclick = () => reglerZoom(1);
 
 /** Markdown courant (titres, listes, gras), construit sans innerHTML : une note ne peut rien injecter. */
 function miseEnForme(texte) {
@@ -209,7 +302,7 @@ function defiler(pas) {
 
 async function ouvrirAilleurs() {
   try {
-    await appeler("/api/ouvrir", { fichier: lecture.liste[lecture.rang].note.fichier });
+    await appeler("api/ouvrir", { fichier: lecture.liste[lecture.rang].note.fichier });
   } catch (e) {
     alerter(e.message);
     $("lecteur").close();
@@ -248,16 +341,16 @@ function afficherConsultes() {
     .map(({ code, fichier }) => ({ code, note: donnees.notes.find((n) => n.fichier === fichier && n.codes.includes(code)) }))
     .filter((r) => r.note)
     .slice(0, 5);
-  remplir("consultes", liste, "Les codes que vous ouvrez s'affichent ici.");
+  remplir("consultes", liste, t("Les codes que vous ouvrez s'affichent ici."));
 }
 
 function afficherFamilles(entrees) {
   const nombre = (l) => entrees.filter((e) => e.code[0] === l).length;
   const boutons = Object.entries(FAMILLES).map(([lettre, [nom, detail]], i) => {
     const b = creer("button", { type: "button", className: i ? "" : "ouvert", onclick: () => { filtrer(lettre); $("index").scrollIntoView(); } },
-      creer("span", { className: "nom", textContent: nom }),
+      creer("span", { className: "nom", textContent: t(nom) }),
       creer("span", { className: "lettre", textContent: lettre }),
-      creer("span", { className: "detail", textContent: `${detail}. ${accorder(nombre(lettre), "code")}.` }));
+      creer("span", { className: "detail", textContent: `${t(detail)}. ${accorder(nombre(lettre), "{0} code")}.` }));
     const deplier = () => boutons.forEach((x) => x.classList.toggle("ouvert", x === b));
     b.addEventListener("pointerenter", deplier);
     b.addEventListener("focus", deplier);
@@ -267,9 +360,9 @@ function afficherFamilles(entrees) {
 }
 
 const groupe = (code) =>
-  code.startsWith("P0") ? GROUPES_P0[code[2]] ?? "Autres codes P0"
-  : code[0] === "P" ? "Autres codes motopropulseur"
-  : FAMILLES[code[0]][0];
+  code.startsWith("P0") ? (GROUPES_P0[code[2]] ? t(GROUPES_P0[code[2]]) : t("Autres codes P0"))
+  : code[0] === "P" ? t("Autres codes motopropulseur")
+  : t(FAMILLES[code[0]][0]);
 
 const ordre = (e) => Object.keys(FAMILLES).indexOf(e.code[0]);
 
@@ -284,7 +377,7 @@ function filtrer(lettre) {
   const toutes = entreesIndex();
   const liste = toutes.filter((e) => e.code.startsWith(filtre));
   $("filtres").replaceChildren(...["", ...Object.keys(FAMILLES)].map((l) => {
-    const b = creer("button", { type: "button", textContent: l ? FAMILLES[l][0] : "Tous", onclick: () => filtrer(l) });
+    const b = creer("button", { type: "button", textContent: l ? t(FAMILLES[l][0]) : t("Tous"), onclick: () => filtrer(l) });
     b.setAttribute("aria-pressed", l === filtre);
     return b;
   }));
@@ -297,9 +390,11 @@ function filtrer(lettre) {
     }
     blocs.push(ligne(e, liste, i));
   });
-  if (!liste.length) blocs.push(creer("p", { textContent: filtre ? "Aucun code de cette famille dans le dossier." : "Aucun code référencé pour l'instant." }));
+  if (!liste.length) blocs.push(creer("p", { textContent: filtre ? t("Aucun code de cette famille dans le dossier.") : t("Aucun code référencé pour l'instant.") }));
   $("liste").replaceChildren(...blocs);
-  $("total").textContent = `${accorder(new Set(toutes.map((e) => e.code)).size, "code")} pour ${accorder(donnees.notes.filter((n) => n.codes.length).length, "note")}`;
+  $("total").textContent = t("{0} pour {1}",
+    accorder(new Set(toutes.map((e) => e.code)).size, "{0} code"),
+    accorder(donnees.notes.filter((n) => n.codes.length).length, "{0} note"));
   window.ScrollTrigger?.refresh();
 }
 
@@ -311,21 +406,23 @@ function alerter(...messages) {
 function afficher(nouvelles) {
   donnees = nouvelles;
   document.body.classList.toggle("est-local", donnees.local);
-  const alertes = [...donnees.alertes];
-  if (donnees.erreur) alertes.unshift(`${donnees.erreur}. Vérifiez que ${donnees.dossier} est accessible, ou choisissez un autre dossier.`);
+  const alertes = donnees.alertes.map(traduire);
+  if (donnees.erreur) alertes.unshift(t("Dossier illisible : {0}. Vérifiez que {1} est accessible, ou choisissez un autre dossier.", donnees.erreur, donnees.dossier));
   alerter(...alertes);
 
   const sans = donnees.notes.filter((n) => !n.codes.length);
   $("sans-code").textContent = sans.length
-    ? `${accorder(sans.length, "fichier")} à référencer : ${sans.slice(0, 3).map((n) => n.fichier.split("/").pop()).join(", ")}${sans.length > 3 ? "…" : ""}`
-    : "Tous les fichiers du dossier ont au moins un code.";
-  $("dossier").textContent = donnees.exemple
-    ? "Dossier d'exemple, avec des notes fictives. Choisissez le vôtre pour commencer."
-    : donnees.dossier ?? "Aucun dossier choisi.";
+    ? t("{0} à référencer : {1}", accorder(sans.length, "{0} fichier"), sans.slice(0, 3).map((n) => n.fichier.split("/").pop()).join(", ") + (sans.length > 3 ? "…" : ""))
+    : t("Tous les fichiers du dossier ont au moins un code.");
+  $("dossier").textContent = donnees.publie
+    ? (donnees.exemple ? t("Notes d'exemple, fictives : ne pas s'en servir pour une réparation.") : t("Notes publiées avec l'application."))
+    : donnees.exemple
+    ? t("Dossier d'exemple, avec des notes fictives. Choisissez le vôtre pour commencer.")
+    : donnees.dossier ?? t("Aucun dossier choisi.");
 
   const recentes = [...donnees.notes].sort((a, b) => b.modifie - a.modifie).slice(0, 4)
     .map((note) => ({ note, code: note.codes[0] ?? "" }));
-  remplir("modifies", recentes, "Le dossier ne contient encore aucune note.");
+  remplir("modifies", recentes, t("Le dossier ne contient encore aucune note."));
   afficherConsultes();
   afficherFamilles([...new Set(entreesIndex().map((e) => e.code))].map((code) => ({ code })));
   filtrer(filtre);
@@ -341,9 +438,9 @@ function afficher(nouvelles) {
 
 function ouvrirReference(code = "") {
   const tri = [...donnees.notes].sort((a, b) => !!a.codes.length - !!b.codes.length);
-  if (!tri.length) return alerter("Le dossier ne contient aucune note à référencer.");
+  if (!tri.length) return alerter(t("Le dossier ne contient aucune note à référencer."));
   $("reference-fichier").replaceChildren(...tri.map((n) =>
-    creer("option", { value: n.fichier, textContent: n.codes.length ? n.fichier : `${n.fichier} (sans code)` })));
+    creer("option", { value: n.fichier, textContent: n.codes.length ? n.fichier : t("{0} (sans code)", n.fichier) })));
   $("reference-erreur").textContent = "";
   choisirFichier(code);
   $("reference").showModal();
@@ -353,7 +450,7 @@ function ouvrirReference(code = "") {
 function choisirFichier(ajout = "") {
   const note = donnees.notes.find((n) => n.fichier === $("reference-fichier").value);
   const nom = note.codes.filter((c) => !note.codes_csv.includes(c));
-  $("reference-nom").textContent = nom.length ? `Déjà trouvé grâce à son nom : ${nom.join(", ")}` : "";
+  $("reference-nom").textContent = nom.length ? t("Déjà trouvé grâce à son nom : {0}", nom.join(", ")) : "";
   $("reference-codes").value = [...note.codes_csv, ajout].filter(Boolean).join(" ");
 }
 
@@ -367,11 +464,11 @@ $("reference-form").onsubmit = async (e) => {
   const mots = $("reference-codes").value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
   const faux = mots.filter((m) => !/^[PBCU]\d([0-9A-F]{3,5}|[0-9A-F]{3}-\d[0-9A-F])$/.test(m));
   if (faux.length) {
-    $("reference-erreur").textContent = `Code non reconnu : ${faux.join(", ")}. Format attendu : P0301.`;
+    $("reference-erreur").textContent = t("Code non reconnu : {0}. Format attendu : P0301.", faux.join(", "));
     return;
   }
   try {
-    afficher(await appeler("/api/reference", { fichier: $("reference-fichier").value, codes: mots.join(" ") }));
+    afficher(await appeler("api/reference", { fichier: $("reference-fichier").value, codes: mots.join(" ") }));
     $("reference").close();
   } catch (err) {
     $("reference-erreur").textContent = err.message;
@@ -381,12 +478,48 @@ $("reference-form").onsubmit = async (e) => {
 document.querySelectorAll("[data-action=dossier]").forEach((b) => (b.onclick = async () => {
   b.disabled = true;
   try {
-    afficher(await appeler("/api/dossier", {}));
+    afficher(await appeler("api/dossier", { langue }));
   } catch (e) {
     alerter(e.message);
   } finally {
     b.disabled = false;
   }
+}));
+
+/* Langue */
+
+// Textes écrits dans la page, relevés avant tout affichage dynamique.
+const textesFixes = [];
+const releve = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+while (releve.nextNode()) {
+  const noeud = releve.currentNode;
+  const francais = noeud.data.trim();
+  if (!francais || noeud.parentElement.closest(".langues, #methode")) continue;
+  const [avant, apres] = noeud.data.split(francais);
+  textesFixes.push(() => { noeud.data = avant + t(francais) + apres; });
+}
+document.querySelectorAll("[aria-label]").forEach((el) => {
+  const francais = el.getAttribute("aria-label");
+  textesFixes.push(() => el.setAttribute("aria-label", t(francais)));
+});
+const methode = $("methode").textContent;
+let revelation = null;
+
+function appliquerLangue() {
+  document.documentElement.lang = langue;
+  document.title = t("Notes techniques");
+  textesFixes.forEach((traduireTexte) => traduireTexte());
+  document.querySelectorAll("[data-langue]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.langue === langue));
+  revelerMethode();
+}
+
+document.querySelectorAll("[data-langue]").forEach((b) => (b.onclick = () => {
+  langue = b.dataset.langue;
+  try {
+    localStorage.setItem("langue", langue);
+  } catch { /* stockage refusé : le choix vaut pour cette visite */ }
+  appliquerLangue();
+  afficher(donnees);
 }));
 
 /* Clavier et événements */
@@ -401,7 +534,10 @@ champ.onkeydown = (e) => {
 };
 $("recherche").onsubmit = (e) => {
   e.preventDefault();
-  if (resultats.length) lire(resultats, choisi);
+  if (resultats.length) {
+    champ.blur();
+    lire(resultats, choisi);
+  }
   else if (!champ.value.trim()) champ.focus();
 };
 $("precedente").onclick = () => defiler(-1);
@@ -409,10 +545,14 @@ $("suivante").onclick = () => defiler(1);
 $("externe").onclick = ouvrirAilleurs;
 $("fermer").onclick = () => $("lecteur").close();
 $("lecteur").onclose = () => {
+  fermerPdf();
   $("apercu").replaceChildren();
   history.replaceState(null, "", location.pathname);
   // Prêt pour le code suivant : la prochaine frappe remplace l'ancien.
-  if (scrollY < innerHeight / 2) champ.select();
+  if (scrollY < innerHeight / 2) {
+    champ.focus({ preventScroll: true });
+    champ.select();
+  }
 };
 addEventListener("keydown", (e) => {
   if ($("lecteur").open) {
@@ -427,7 +567,7 @@ addEventListener("keydown", (e) => {
 
 async function actualiser() {
   try {
-    afficher(await appeler("/api/index"));
+    afficher(await appeler("api/index.json"));
   } catch (e) {
     alerter(e.message);
   }
@@ -452,12 +592,8 @@ function animer() {
   media.add("(prefers-reduced-motion: no-preference)", () => {
     gsap.from(".prise", { xPercent: 18, yPercent: 14, rotation: 6, duration: 1.1, ease: "power3.out" });
     gsap.to(".prise", { yPercent: -18, ease: "none", scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
-    const texte = $("methode");
-    const mots = texte.textContent.split(" ").map((m) => creer("span", { textContent: m }));
-    texte.replaceChildren(...mots.flatMap((m) => [m, " "]));
-    gsap.fromTo(mots, { opacity: 0.18 }, { opacity: 1, stagger: 0.1, ease: "none", scrollTrigger: { trigger: texte, start: "top 80%", end: "bottom 55%", scrub: true } });
   });
-  media.add("(min-width: 761px)", () => {
+  media.add("(min-width: 761px) and (min-height: 600px)", () => {
     ScrollTrigger.create({
       trigger: ".index", pin: ".index-titre", pinSpacing: false, start: "top top",
       end: () => `+=${Math.max(0, document.querySelector(".index").offsetHeight - document.querySelector(".index-titre").offsetHeight)}`,
@@ -466,8 +602,22 @@ function animer() {
   });
 }
 
+/** Mode d'emploi : ses mots s'éclairent au défilement, à refaire quand la langue change. */
+function revelerMethode() {
+  revelation?.scrollTrigger.kill();
+  revelation?.kill();
+  revelation = null;
+  const texte = $("methode");
+  texte.textContent = t(methode);
+  if (!window.gsap || !window.ScrollTrigger || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const mots = texte.textContent.split(" ").map((m) => creer("span", { textContent: m }));
+  texte.replaceChildren(...mots.flatMap((m) => [m, " "]));
+  revelation = gsap.fromTo(mots, { opacity: 0.18 }, { opacity: 1, stagger: 0.1, ease: "none", scrollTrigger: { trigger: texte, start: "top 80%", end: "bottom 55%", scrub: true } });
+}
+
 (async () => {
   animer();
+  appliquerLangue();
   const lien = lireCode(decodeURIComponent(location.hash.slice(1)));
   await actualiser();
   if (lien?.length >= 5) {
@@ -475,4 +625,6 @@ function animer() {
     chercher();
     if (resultats.length === 1) lire(resultats, 0);
   }
+  // Version en ligne : installable et consultable sans réseau.
+  if (donnees.publie && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 })();

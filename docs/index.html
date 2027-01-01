@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="Saisir un code erreur, ouvrir la note technique correspondante.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Notes tech.">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<title>Notes techniques</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e20b1d'/%3E%3Cpath d='M6 11h20l-3 11H9z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preload" href="geist-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="gsap.js" defer></script>
+<script src="scrolltrigger.js" defer></script>
+<script src="langues.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <nav aria-label="Navigation principale">
+    <a class="marque" href="#saisie">Notes techniques</a>
+    <a href="#index">Index</a>
+    <button type="button" data-action="referencer" class="local">Référencer</button>
+    <button type="button" data-action="dossier" class="local">Dossier</button>
+    <div class="langues" role="group" aria-label="Langue">
+      <button type="button" data-langue="fr" lang="fr" title="Français" aria-pressed="true">FR</button>
+      <button type="button" data-langue="en" lang="en" title="English" aria-pressed="false">EN</button>
+    </div>
+  </nav>
+
+  <section class="hero" id="saisie">
+    <svg class="prise" viewBox="0 0 640 330" aria-hidden="true">
+      <path class="coque" d="M58 14h524c27 0 47 25 40 51l-52 205c-6 26-29 44-56 44H126c-27 0-50-18-56-44L18 65C11 39 31 14 58 14z"/>
+      <path class="cavite" d="M88 46h464c17 0 29 16 25 32l-41 168c-4 17-19 29-37 29H141c-18 0-33-12-37-29L63 78c-4-16 8-32 25-32z"/>
+      <path class="cavite nervure" d="M150 160h340"/>
+      <g id="broches"></g>
+    </svg>
+    <div class="hero-texte">
+      <h1>Tapez le code, <span class="voyant" aria-hidden="true"><svg viewBox="0 0 64 40"><path d="M14 13h8V8h-6V4h18v4h-6v5h10l5 5h6v-5h7v20h-7v-5h-5l-6 7H20l-6-6H9v5H5V15h4v5h5z"/></svg></span> ouvrez la note</h1>
+      <form id="recherche" role="search" autocomplete="off">
+        <label for="code" class="invisible">Code erreur</label>
+        <input id="code" type="text" placeholder="P0301" maxlength="40" autofocus autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" role="combobox" aria-expanded="false" aria-controls="resultats" aria-autocomplete="list">
+        <div class="boutons">
+          <button type="submit" class="plein">Ouvrir la note</button>
+          <a class="contour" href="#index">Parcourir l'index</a>
+        </div>
+      </form>
+      <div class="reponse">
+        <p id="message" role="status"></p>
+        <ul id="resultats" role="listbox" aria-label="Notes trouvées"></ul>
+      </div>
+    </div>
+  </section>
+
+  <div id="alerte" hidden></div>
+
+  <section class="bento" aria-label="Accès rapides">
+    <article class="carte consultes">
+      <h2>Derniers codes consultés</h2>
+      <ul id="consultes"></ul>
+    </article>
+    <article class="carte modifies">
+      <h2>Notes modifiées récemment</h2>
+      <ul id="modifies"></ul>
+    </article>
+    <article class="carte sans-code local">
+      <h2>Fichiers sans code</h2>
+      <p id="sans-code"></p>
+      <button type="button" data-action="referencer" class="local clair">Donner un code</button>
+    </article>
+    <article class="carte dossier">
+      <h2>Dossier lu</h2>
+      <p id="dossier"></p>
+      <button type="button" data-action="dossier" class="local plein">Changer</button>
+    </article>
+    <div class="familles" id="familles"></div>
+  </section>
+
+  <section class="methode local">
+    <p id="methode">Mettez le code dans le nom du fichier et la note se référence toute seule. Un nom peut porter plusieurs codes. Si le fichier doit garder son nom d'origine, associez-lui ses codes ici : ils sont notés dans references.csv, à côté de vos notes.</p>
+  </section>
+
+  <section class="index" id="index">
+    <div class="index-titre">
+      <h2>Tous les codes</h2>
+      <p id="total"></p>
+      <div class="filtres" id="filtres" role="group" aria-label="Filtrer par famille"></div>
+    </div>
+    <div class="index-liste" id="liste"></div>
+  </section>
+
+  <footer>
+    <h2>Une note manque à l'appel ?</h2>
+    <div class="boutons">
+      <button type="button" data-action="referencer" class="local plein">Référencer un fichier</button>
+      <a class="contour" href="#saisie">Chercher un autre code</a>
+    </div>
+  </footer>
+</main>
+
+<dialog id="lecteur" aria-labelledby="lecteur-titre">
+  <header>
+    <p class="code" id="lecteur-code"></p>
+    <h2 id="lecteur-titre"></h2>
+    <div class="defile" id="defile">
+      <button type="button" id="precedente" aria-label="Note précédente"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
+      <span id="rang"></span>
+      <button type="button" id="suivante" aria-label="Note suivante"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
+    </div>
+    <button type="button" id="externe" class="contour local">Ouvrir le fichier</button>
+    <button type="button" id="fermer" class="plein" autofocus>Fermer</button>
+  </header>
+  <div id="apercu"></div>
+  <div class="zoom" id="zoom" hidden>
+    <button type="button" id="reduire" aria-label="Réduire"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
+    <button type="button" id="agrandir" aria-label="Agrandir"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
+  </div>
+</dialog>
+
+<dialog id="reference" aria-labelledby="reference-titre">
+  <form id="reference-form" method="dialog">
+    <h2 id="reference-titre">Référencer un fichier</h2>
+    <label for="reference-fichier">Fichier du dossier</label>
+    <select id="reference-fichier" required></select>
+    <p id="reference-nom" class="aide"></p>
+    <label for="reference-codes">Codes associés</label>
+    <input id="reference-codes" type="text" placeholder="P0301 P0302" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="reference-aide">
+    <p id="reference-aide" class="aide">Séparez les codes par un espace. Videz le champ pour retirer l'association.</p>
+    <p id="reference-erreur" class="erreur" role="alert"></p>
+    <div class="boutons">
+      <button type="submit" class="plein">Enregistrer</button>
+      <button type="button" id="reference-annuler" class="contour">Annuler</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

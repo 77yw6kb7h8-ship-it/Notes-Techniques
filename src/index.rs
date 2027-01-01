@@ -19,6 +19,19 @@ const EXTENSIONS: &[&str] = &[
     "rtf", "xls", "xlsx", "ods", "ppt", "pptx",
 ];
 
+/// Texte français et valeurs à y placer ({0}, {1}…) : la page le traduit au besoin.
+#[derive(Serialize, Clone, Debug)]
+pub struct Message {
+    pub texte: &'static str,
+    pub valeurs: Vec<String>,
+}
+
+impl Message {
+    pub fn new(texte: &'static str, valeurs: &[&dyn std::fmt::Display]) -> Self {
+        Message { texte, valeurs: valeurs.iter().map(|v| v.to_string()).collect() }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Note {
     /// Chemin relatif au dossier, avec des `/`.
@@ -35,7 +48,7 @@ pub struct Note {
 pub struct Index {
     pub notes: Vec<Note>,
     /// Anomalies à montrer à l'utilisateur (lignes CSV sans fichier, dossier illisible…).
-    pub alertes: Vec<String>,
+    pub alertes: Vec<Message>,
 }
 
 /// Repère les codes dans un texte : (début, fin, code), positions en caractères.
@@ -173,7 +186,7 @@ fn parcourir(racine: &Path, relatif: &str, index: &mut Index) -> io::Result<()> 
         let genre = entree.file_type()?;
         if genre.is_dir() {
             if let Err(e) = parcourir(racine, &chemin, index) {
-                index.alertes.push(format!("Sous-dossier illisible : {chemin} ({e})"));
+                index.alertes.push(Message::new("Sous-dossier illisible : {0} ({1})", &[&chemin, &e]));
             }
             continue;
         }
@@ -219,7 +232,7 @@ pub fn indexer(dossier: &Path) -> io::Result<Index> {
     match lire_references(dossier) {
         Ok(Some(texte)) => appliquer_references(&texte, &mut index),
         Ok(None) => {}
-        Err(e) => index.alertes.push(format!("{FICHIER_REFERENCES} illisible : {e}")),
+        Err(e) => index.alertes.push(Message::new("references.csv illisible : {0}", &[&e])),
     }
     index.notes.sort_by_key(|n| cle(&n.fichier));
     Ok(index)
@@ -236,17 +249,17 @@ fn appliquer_references(texte: &str, index: &mut Index) {
         let fichier = cellules.get(1).map(String::as_str).unwrap_or("");
         if codes.is_empty() || fichier.is_empty() {
             if numero > 0 {
-                index.alertes.push(format!(
-                    "{FICHIER_REFERENCES}, ligne {} : code ou fichier manquant",
-                    numero + 1
+                index.alertes.push(Message::new(
+                    "references.csv, ligne {0} : code ou fichier manquant",
+                    &[&(numero + 1)],
                 ));
             }
             continue;
         }
         let Some(i) = resoudre(&index.notes, fichier) else {
-            index.alertes.push(format!(
-                "{FICHIER_REFERENCES}, ligne {} : fichier introuvable, {fichier}",
-                numero + 1
+            index.alertes.push(Message::new(
+                "references.csv, ligne {0} : fichier introuvable, {1}",
+                &[&(numero + 1), &fichier],
             ));
             continue;
         };

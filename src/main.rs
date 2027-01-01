@@ -1,8 +1,9 @@
 //! Notes techniques : serveur local qui relie un code erreur à la note rangée dans un dossier.
 
+mod export;
 mod index;
 
-use index::{extraire_codes, indexer, referencer, Index};
+use index::{extraire_codes, indexer, referencer, Index, Message};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::{IpAddr, UdpSocket};
@@ -13,9 +14,38 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 type Reponse = Response<std::io::Cursor<Vec<u8>>>;
 
-const CSP_PAGE: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+const CSP_PAGE: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
 /// Une note HTML s'affiche, mais ne peut ni exécuter de script ni parler à l'application.
 const CSP_NOTE_HTML: &str = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+
+const JS: &str = "text/javascript; charset=utf-8";
+
+macro_rules! fichiers {
+    ($($nom:literal, $mime:expr, $source:literal;)*) => {
+        &[$(($nom, $mime, include_bytes!(concat!("../interface/", $source)) as &[u8])),*]
+    };
+}
+
+/// Tous les fichiers de l'application, intégrés au programme : (nom servi, type, contenu).
+const APPLICATION: &[(&str, &str, &[u8])] = fichiers![
+    "index.html", "text/html; charset=utf-8", "index.html";
+    "style.css", "text/css; charset=utf-8", "style.css";
+    "langues.js", JS, "langues.js";
+    "app.js", JS, "app.js";
+    "gsap.js", JS, "vendor/gsap.min.js";
+    "scrolltrigger.js", JS, "vendor/ScrollTrigger.min.js";
+    "pdf.mjs", JS, "vendor/pdf/pdf.min.mjs";
+    "pdf.worker.mjs", JS, "vendor/pdf/pdf.worker.min.mjs";
+    "jbig2.wasm", "application/wasm", "vendor/pdf/jbig2.wasm";
+    "openjpeg.wasm", "application/wasm", "vendor/pdf/openjpeg.wasm";
+    "qcms_bg.wasm", "application/wasm", "vendor/pdf/qcms_bg.wasm";
+    "geist.woff2", "font/woff2", "vendor/geist-latin-wght-normal.woff2";
+    "geist-mono.woff2", "font/woff2", "vendor/geist-mono-latin-wght-normal.woff2";
+    "manifest.webmanifest", "application/manifest+json", "manifest.webmanifest";
+    "icone-180.png", "image/png", "icones/icone-180.png";
+    "icone-192.png", "image/png", "icones/icone-192.png";
+    "icone-512.png", "image/png", "icones/icone-512.png";
+];
 
 struct Etat {
     dossier: RwLock<Option<PathBuf>>,
@@ -29,6 +59,8 @@ struct VueIndex<'a> {
     dossier: Option<String>,
     exemple: bool,
     local: bool,
+    /// Version en ligne, sans serveur : consultation seule.
+    publie: bool,
     erreur: Option<String>,
     #[serde(flatten)]
     index: &'a Index,
@@ -41,9 +73,12 @@ struct Config {
 
 #[derive(Deserialize)]
 struct Demande {
+    #[serde(default)]
     fichier: String,
     #[serde(default)]
     codes: String,
+    #[serde(default)]
+    langue: String,
 }
 
 fn chemin_config() -> Option<PathBuf> {
@@ -85,8 +120,14 @@ fn json(statut: u16, valeur: &impl Serialize) -> Reponse {
     reponse(statut, "application/json; charset=utf-8", serde_json::to_vec(valeur).unwrap())
 }
 
-fn erreur(statut: u16, message: impl std::fmt::Display) -> Reponse {
-    json(statut, &serde_json::json!({ "erreur": message.to_string() }))
+fn erreur(statut: u16, message: Message) -> Reponse {
+    json(statut, &serde_json::json!({ "erreur": message }))
+}
+
+/// Réponse lue telle quelle dans la page, donc dans les deux langues.
+fn note_absente() -> Reponse {
+    let texte = "Cette note n'est plus dans le dossier.\nThis note is no longer in the folder.\n";
+    reponse(404, "text/plain; charset=utf-8", texte)
 }
 
 fn decoder_url(texte: &str) -> Option<String> {
@@ -149,7 +190,7 @@ impl Etat {
             None => (Index::default(), None),
             Some(d) => match indexer(d) {
                 Ok(i) => (i, None),
-                Err(e) => (Index::default(), Some(format!("Dossier illisible : {e}"))),
+                Err(e) => (Index::default(), Some(e.to_string())),
             },
         };
         let sortie = json(
@@ -158,6 +199,7 @@ impl Etat {
                 exemple: dossier.as_deref().is_some_and(est_exemple),
                 dossier: dossier.map(|d| d.display().to_string()),
                 local,
+                publie: false,
                 erreur,
                 index: &index,
             },
@@ -176,11 +218,11 @@ impl Etat {
 
     fn note(&self, url: &str) -> Reponse {
         let Some((chemin, ext)) = decoder_url(url).and_then(|f| self.chemin(&f)) else {
-            return erreur(404, "Cette note n'est plus dans le dossier.");
+            return note_absente();
         };
         let octets = match fs::read(&chemin) {
             Ok(o) => o,
-            Err(e) => return erreur(404, format!("Lecture impossible : {e}")),
+            Err(_) => return note_absente(),
         };
         match ext.as_str() {
             "md" | "txt" => reponse(200, mime(&ext), index::decoder(octets)),
@@ -192,57 +234,56 @@ impl Etat {
 
     fn action(&self, requete: &mut Request) -> Reponse {
         if !est_local(requete) {
-            return erreur(403, "Action réservée à l'ordinateur qui héberge les notes.");
+            return erreur(403, Message::new("Action réservée à l'ordinateur qui héberge les notes.", &[]));
         }
         // En-tête maison : un autre site ne peut pas l'envoyer sans autorisation préalable.
         if valeur(requete, "X-Notes").is_none() {
-            return erreur(403, "Requête refusée.");
-        }
-        if requete.url() == "/api/dossier" {
-            return self.choisir_dossier();
+            return erreur(403, Message::new("Requête refusée.", &[]));
         }
         let demande: Demande = match serde_json::from_reader(requete.as_reader()) {
             Ok(d) => d,
-            Err(e) => return erreur(400, e),
+            Err(e) => return erreur(400, Message::new("Requête illisible : {0}", &[&e])),
         };
         match requete.url() {
+            "/api/dossier" => self.choisir_dossier(&demande.langue),
             "/api/ouvrir" => match self.chemin(&demande.fichier) {
                 Some((chemin, _)) => ouvrir(&chemin),
-                None => erreur(404, "Cette note n'est plus dans le dossier."),
+                None => erreur(404, Message::new("Cette note n'est plus dans le dossier.", &[])),
             },
             "/api/reference" => {
                 let codes = extraire_codes(&demande.codes);
                 if codes.is_empty() && !demande.codes.trim().is_empty() {
-                    return erreur(400, "Aucun code reconnu. Format attendu : P0301.");
+                    return erreur(400, Message::new("Aucun code reconnu. Format attendu : P0301.", &[]));
                 }
                 let Some(dossier) = self.dossier.read().unwrap().clone() else {
-                    return erreur(400, "Aucun dossier choisi.");
+                    return erreur(400, Message::new("Aucun dossier choisi.", &[]));
                 };
                 let _verrou = self.ecriture.lock().unwrap();
                 match referencer(&dossier, &demande.fichier, &codes) {
                     Ok(()) => self.vue(true),
-                    Err(e) => erreur(500, format!("Enregistrement impossible : {e}")),
+                    Err(e) => erreur(500, Message::new("Enregistrement impossible : {0}", &[&e])),
                 }
             }
-            _ => erreur(404, "Adresse inconnue."),
+            _ => erreur(404, Message::new("Adresse inconnue.", &[])),
         }
     }
 
-    fn choisir_dossier(&self) -> Reponse {
+    fn choisir_dossier(&self, langue: &str) -> Reponse {
         if !cfg!(target_os = "macos") {
-            return erreur(501, "Relancez l'application avec --dossier <chemin>.");
+            return erreur(501, Message::new("Relancez l'application avec --dossier <chemin>.", &[]));
         }
-        let script = "activate\nPOSIX path of (choose folder with prompt \"Dossier des notes techniques\")";
-        let sortie = match Command::new("osascript").args(["-e", script]).output() {
+        let invite = if langue == "en" { "Technical notes folder" } else { "Dossier des notes techniques" };
+        let script = format!("activate\nPOSIX path of (choose folder with prompt \"{invite}\")");
+        let sortie = match Command::new("osascript").args(["-e", &script]).output() {
             Ok(s) => s,
-            Err(e) => return erreur(500, e),
+            Err(e) => return erreur(500, Message::new("Fenêtre de choix indisponible : {0}", &[&e])),
         };
         let chemin = String::from_utf8_lossy(&sortie.stdout).trim_end_matches('\n').to_string();
         // Fenêtre annulée : on garde le dossier actuel.
         if sortie.status.success() && !chemin.is_empty() {
             let dossier = PathBuf::from(chemin);
             if let Err(e) = ecrire_config(&dossier) {
-                return erreur(500, format!("Dossier non enregistré : {e}"));
+                return erreur(500, Message::new("Dossier non enregistré : {0}", &[&e]));
             }
             *self.dossier.write().unwrap() = Some(dossier);
         }
@@ -251,29 +292,25 @@ impl Etat {
 
     fn repondre(&self, requete: &mut Request) -> Reponse {
         if !hote_accepte(requete) {
-            return erreur(403, "Adresse refusée.");
+            return erreur(403, Message::new("Adresse refusée.", &[]));
         }
         if *requete.method() == Method::Post {
             return self.action(requete);
         }
         if *requete.method() != Method::Get {
-            return erreur(405, "Méthode refusée.");
+            return erreur(405, Message::new("Méthode refusée.", &[]));
         }
         let url = requete.url().split('?').next().unwrap_or("/").to_string();
-        const JS: &str = "text/javascript; charset=utf-8";
+        let fichier = if url == "/" { "index.html" } else { &url[1..] };
+        if let Some((_, mime, octets)) = APPLICATION.iter().find(|(nom, _, _)| *nom == fichier) {
+            let r = reponse(200, mime, *octets);
+            return if url == "/" { r.with_header(entete("Content-Security-Policy", CSP_PAGE)) } else { r };
+        }
         match url.as_str() {
-            "/" => reponse(200, "text/html; charset=utf-8", include_bytes!("../interface/index.html"))
-                .with_header(entete("Content-Security-Policy", CSP_PAGE)),
-            "/style.css" => reponse(200, "text/css; charset=utf-8", include_bytes!("../interface/style.css")),
-            "/app.js" => reponse(200, JS, include_bytes!("../interface/app.js")),
-            "/gsap.js" => reponse(200, JS, include_bytes!("../interface/vendor/gsap.min.js")),
-            "/scrolltrigger.js" => reponse(200, JS, include_bytes!("../interface/vendor/ScrollTrigger.min.js")),
-            "/geist.woff2" => reponse(200, "font/woff2", include_bytes!("../interface/vendor/geist-latin-wght-normal.woff2")),
-            "/geist-mono.woff2" => reponse(200, "font/woff2", include_bytes!("../interface/vendor/geist-mono-latin-wght-normal.woff2")),
-            "/api/index" => self.vue(est_local(requete)),
+            "/api/index.json" => self.vue(est_local(requete)),
             _ => match url.strip_prefix("/note/") {
                 Some(fichier) => self.note(fichier),
-                None => erreur(404, "Adresse inconnue."),
+                None => erreur(404, Message::new("Adresse inconnue.", &[])),
             },
         }
     }
@@ -292,20 +329,23 @@ fn ouvrir(chemin: &Path) -> Reponse {
             std::thread::spawn(move || enfant.wait());
             json(200, &serde_json::json!({ "ok": true }))
         }
-        Err(e) => erreur(500, format!("Ouverture impossible : {e}")),
+        Err(e) => erreur(500, Message::new("Ouverture impossible : {0}", &[&e])),
     }
 }
 
 const AIDE: &str = "Usage : notes-techniques [--dossier CHEMIN] [--port 8798] [--reseau]
+         notes-techniques --exporter CIBLE [--dossier CHEMIN]
 
   --dossier CHEMIN  dossier des notes (sinon : le dernier choisi, puis ./exemples)
   --port N          port local, 8798 par défaut
-  --reseau          consultation possible depuis les autres appareils du réseau";
+  --reseau          consultation possible depuis les autres appareils du réseau
+  --exporter CIBLE  écrit une version en ligne, notes comprises, à publier telle quelle";
 
 fn main() {
     let mut port = 8798u16;
     let mut adresse = "127.0.0.1";
     let mut dossier = None;
+    let mut cible = None;
     let mut arguments = std::env::args().skip(1);
     while let Some(a) = arguments.next() {
         match a.as_str() {
@@ -317,9 +357,21 @@ fn main() {
                 Some(d) => dossier = Some(PathBuf::from(d)),
                 None => quitter("--dossier attend un chemin."),
             },
+            "--exporter" => match arguments.next() {
+                Some(c) => cible = Some(PathBuf::from(c)),
+                None => quitter("--exporter attend un chemin."),
+            },
             "--reseau" => adresse = "0.0.0.0",
             _ => quitter(AIDE),
         }
+    }
+    if let Some(cible) = cible {
+        // Jamais le dossier retenu par l'application : publier ses notes doit être un choix explicite.
+        let dossier = dossier.unwrap_or_else(|| PathBuf::from("exemples"));
+        return match export::exporter(&dossier, &cible, est_exemple(&dossier)) {
+            Ok(n) => println!("{n} notes de {} exportées dans {}", dossier.display(), cible.display()),
+            Err(e) => quitter(&format!("Export impossible : {e}")),
+        };
     }
     let dossier = dossier
         .or_else(lire_config)

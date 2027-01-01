@@ -1,0 +1,6 @@
+EXEMPLE FICTIF - ne pas utiliser pour une réparation
+
+U0100 : perte de communication avec le calculateur moteur
+
+1. Vérifier les alimentations et les masses du calculateur.
+2. Contrôler la ligne CAN au niveau de la prise diagnostic.
