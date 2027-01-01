@@ -258,9 +258,9 @@ function reglerZoom(pas) {
   const avant = ZOOMS[pdf.zoom];
   pdf.zoom = Math.max(0, Math.min(ZOOMS.length - 1, pdf.zoom + pas));
   const rapport = ZOOMS[pdf.zoom] / avant;
-  // Le centre de l'écran reste en place quand on change d'échelle.
-  const x = (zone.scrollLeft + zone.clientWidth / 2) * rapport - zone.clientWidth / 2;
-  const y = (zone.scrollTop + zone.clientHeight / 2) * rapport - zone.clientHeight / 2;
+  // Le haut gauche de l'écran reste en place, pour ne pas perdre le début des lignes.
+  const x = zone.scrollLeft * rapport;
+  const y = zone.scrollTop * rapport;
   pages.style.width = `${ZOOMS[pdf.zoom] * 100}%`;
   if (pas) zone.scrollTo(x, y);
   $("reduire").disabled = pdf.zoom === 0;

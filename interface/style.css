@@ -260,12 +260,25 @@ dialog::backdrop { background: rgb(13 24 33 / .65); }
   .index-liste { padding: 0 0 5rem; min-height: 0; }
   /* Code et Fermer sur la première ligne, titre et défilement sur la seconde */
   #lecteur header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  #lecteur #fermer { grid-area: 1 / 2; min-height: 2.75rem; }
+  #lecteur #fermer { grid-area: 1 / 2; justify-self: end; min-height: 2.75rem; }
   #lecteur .code { grid-area: 1 / 1; }
   #lecteur h2 { grid-area: 2 / 1; font-size: 1.05rem; }
   #lecteur .defile { grid-area: 2 / 2; }
   #lecteur .defile[hidden] + * { grid-row: 1; }
   #externe { display: none; }
+}
+
+/* iPhone en paysage : peu de hauteur, le code et les résultats d'abord */
+@media (max-height: 500px) and (min-width: 561px) {
+  .hero { padding-top: 4.75rem; }
+  h1 { font-size: 1.5rem; }
+  #recherche { margin-top: 0; }
+  #code { font-size: 4.5rem; }
+  #code:not(:placeholder-shown) ~ .boutons { display: none; }
+  .reponse { margin-top: .75rem; }
+  #message { font-size: 1rem; }
+  #message:not(:has(span:not(:empty))) + #resultats { margin-top: 0; }
+  .index-titre, .index-liste { padding-top: 5.5rem; }
 }
 
 @media (max-width: 370px) {
