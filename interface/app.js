@@ -2,28 +2,36 @@
 
 const $ = (id) => document.getElementById(id);
 const champ = $("code");
-const MAX_RESULTATS = 6;
+const MAX_RESULTATS = 40;
+const TACTILE = matchMedia("(pointer: coarse)").matches;
+// Même condition que dans style.css : un téléphone, debout ou couché.
+const TELEPHONE = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)");
 
-const FAMILLES = {
-  P: ["Motopropulseur", "Moteur, boîte de vitesses, dépollution"],
-  C: ["Châssis", "Freinage, direction, suspension"],
-  B: ["Carrosserie", "Habitacle, airbags, confort"],
-  U: ["Réseau", "Communication entre calculateurs"],
-};
-// Troisième caractère des codes génériques P0xxx (SAE J2012).
-const GROUPES_P0 = {
-  0: "Mesure air et carburant", 1: "Mesure air et carburant", 2: "Circuit d'injection",
-  3: "Allumage et ratés de combustion", 4: "Dépollution", 5: "Vitesse et ralenti",
-  6: "Calculateur et sorties", 7: "Transmission", 8: "Transmission", 9: "Transmission",
-};
 
 let donnees = { notes: [], alertes: [], local: false, dossier: null };
 let resultats = [];
 let choisi = 0;
 let filtre = "";
+let portee = "";
+let marque = lireReglage("marque");
+if (!MARQUES[marque]) marque = "";
 let lecture = { liste: [], rang: 0 };
 
 /* Petits outils */
+
+function lireReglage(nom) {
+  try {
+    return localStorage.getItem(nom) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function garderReglage(nom, valeur) {
+  try {
+    localStorage.setItem(nom, valeur);
+  } catch { /* stockage refusé : le choix vaut pour cette visite */ }
+}
 
 function creer(balise, props = {}, ...enfants) {
   const el = Object.assign(document.createElement(balise), props);
@@ -78,26 +86,42 @@ function parTitre(saisie) {
     .map((note) => ({ note, code: note.codes[0] ?? "" }));
 }
 
+/** Définitions d'un code ou d'un début de code. Une marque choisie passe avant les autres. */
+function definir(code) {
+  const base = code.slice(0, 5);
+  const toutes = base.length === 5 ? definitionsDuCode.get(base) ?? [] : definitions.filter((d) => d.code.startsWith(base));
+  const liste = toutes.filter((d) => pourMarque(d, marque));
+  return liste.length ? { liste } : { liste: toutes, autres: toutes.length > 0 };
+}
+
 function chercher() {
   const saisie = champ.value.trim();
   const code = lireCode(saisie);
+  const complet = code?.length >= 5;
   let message = "";
   let proposer = "";
   resultats = [];
   choisi = 0;
 
   if (saisie) {
-    resultats = code ? parCode(code) : parTitre(saisie);
+    let notes = code ? parCode(code) : parTitre(saisie);
     const base = code?.slice(0, 5);
-    if (!resultats.length && code?.length > 5) {
-      resultats = parCode(base);
-      if (resultats.length) message = t("Aucune note pour {0}. Voici celles du code {1}.", code, base);
+    if (!notes.length && code?.length > 5) {
+      notes = parCode(base);
+      if (notes.length) message = t("Aucune note pour {0}. Voici celles du code {1}.", code, base);
     }
+    const trouvees = code ? definir(code) : { liste: definitionsParTexte(sansAccent(saisie).split(/\s+/).filter(Boolean)).filter((d) => pourMarque(d, marque)) };
+    resultats = [...notes, ...trouvees.liste.map((def) => ({ code: def.code, def }))];
     if (!resultats.length) {
-      message = code ? t("Aucune note pour {0} dans ce dossier.", code) : t("Aucun code ni titre ne correspond à « {0} ».", saisie);
-      if (code?.length >= 5) proposer = code;
+      if (complet) proposer = code;
+      message = !code ? t("Aucun code ni titre ne correspond à « {0} ».", saisie)
+        : !definitions.length ? t("Aucune note pour {0} dans ce dossier.", code)
+        : complet && estConstructeur(code) ? t("{0} est un code constructeur, absent de la bibliothèque. Consultez la documentation de la marque.", code)
+        : t("{0} n'est pas dans la bibliothèque. Vérifiez la saisie.", code);
+    } else if (trouvees.autres && complet) {
+      message = t("Pas de définition {0} pour {1}. Voici celles des autres marques.", MARQUES[marque][0], base);
     } else if (!message && resultats.length > MAX_RESULTATS) {
-      message = t("{0} notes correspondent. Continuez la saisie pour préciser.", resultats.length);
+      message = t("{0} réponses. Continuez la saisie pour préciser.", resultats.length);
     }
   }
 
@@ -105,12 +129,16 @@ function chercher() {
   zone.replaceChildren(creer("span", { textContent: message }));
   if (proposer && donnees.local && donnees.notes.length) {
     zone.append(creer("button", {
-      type: "button", className: "plein", textContent: t("Associer un fichier à {0}", proposer),
+      type: "button", className: "contour", textContent: t("Associer un fichier à {0}", proposer),
       onclick: () => ouvrirReference(proposer),
     }));
   }
   document.body.classList.toggle("trouve", resultats.length > 0);
+  document.body.classList.toggle("saisi", !!saisie);
+  $("vider").hidden = !saisie;
+  $("pave").querySelectorAll("[data-famille]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.famille === code?.[0]));
   afficherResultats();
+  $("resultats").scrollTo(0, 0);
 }
 
 function afficherResultats() {
@@ -126,11 +154,14 @@ function afficherResultats() {
   else champ.removeAttribute("aria-activedescendant");
 }
 
-function cellules({ note, code }) {
+function cellules({ note, def, code }) {
+  const notes = def && parCode(def.code).length;
   return [
     creer("span", { className: "code", textContent: code || t("Aucun") }),
-    creer("span", { className: "titre", textContent: note.titre, title: note.fichier }),
-    creer("span", { className: "ext", textContent: note.ext.toUpperCase() }),
+    creer("span", { className: "titre", textContent: def ? libelle(def) : note.titre, title: def ? "" : note.fichier }),
+    def
+      ? creer("span", { className: `ext ${def.marque ? "propre" : ""}` }, nomMarque(def), ...(notes ? [creer("b", { textContent: accorder(notes, "{0} note") })] : []))
+      : creer("span", { className: "ext fichier", textContent: t("Note {0}", note.ext.toUpperCase()) }),
   ];
 }
 
@@ -141,18 +172,52 @@ const ligne = (r, liste, rang) =>
 
 function lire(liste, rang) {
   lecture = { liste, rang };
-  const { note, code } = liste[rang];
+  const { note, def, code } = liste[rang];
+  $("lecteur").classList.toggle("definition", !!def);
   $("lecteur-code").textContent = code;
-  $("lecteur-titre").textContent = note.titre;
+  $("lecteur-titre").textContent = def ? nomMarque(def) : note.titre;
   $("defile").hidden = liste.length < 2;
   $("rang").textContent = t("{0} sur {1}", rang + 1, liste.length);
   $("precedente").disabled = $("suivante").disabled = false;
-  afficherApercu(note);
+  if (def) afficherFiche(def);
+  else afficherApercu(note);
   if (!$("lecteur").open) $("lecteur").showModal();
   if (code) {
     history.replaceState(null, "", `#${code}`);
-    memoriser(code, note.fichier);
+    memoriser(code, note?.fichier ?? "", def?.marque ?? "");
   }
+}
+
+/** Fiche d'un code : son sens, comment il se lit, et les notes du dossier qui en parlent. */
+function afficherFiche(def) {
+  const { code } = def;
+  const propre = estConstructeur(code);
+  const autres = definitionsDuCode.get(code).filter((d) => d !== def).map((d) => ({ code, def: d }));
+  const notes = parCode(code);
+  const paire = (terme, sens) => creer("div", {}, creer("dt", { textContent: terme }), creer("dd", { textContent: sens }));
+  const section = (titre, ...contenu) => creer("section", {}, creer("h3", { textContent: titre }), ...contenu);
+
+  const fiche = creer("div", { className: "fiche" }, creer("p", { className: "sens", textContent: libelle(def) }));
+  if (langue === "fr" && !["RENAULT"].includes(def.marque)) {
+    fiche.append(creer("p", { className: "origine" }, t("Libellé anglais :"), " ", creer("span", { lang: "en", textContent: def.en })));
+  }
+  if (notes.length) {
+    fiche.append(section(t("Notes du dossier"), ...notes.map((r, i) => ligne(r, notes, i))));
+  } else if (donnees.local && donnees.notes.length) {
+    fiche.append(section(t("Notes du dossier"), creer("p", { textContent: t("Aucune note pour ce code.") }),
+      creer("button", { type: "button", className: "contour", textContent: t("Associer un fichier à {0}", code), onclick: () => { $("lecteur").close(); ouvrirReference(code); } })));
+  }
+  if (autres.length) fiche.append(section(t("Même code, autres marques"), ...autres.map((r, i) => ligne(r, autres, i))));
+  fiche.append(section(t("Lecture du code"), creer("dl", {},
+    paire(code[0], `${t(FAMILLES[code[0]][0])}. ${t(FAMILLES[code[0]][1])}.`),
+    paire(code[1], propre ? t("Code propre au constructeur") : t("Code générique, commun à toutes les marques")),
+    paire(code.slice(2), propre ? t("Défaut défini par {0}", MARQUES[def.marque]?.[1] ?? t("la marque")) : groupe(code)))));
+  fiche.append(creer("p", { className: "avis", textContent: propre
+    ? t("Sens indicatif : il peut changer selon le modèle et le calculateur. Vérifiez-le dans la documentation du constructeur.")
+    : t("Un code désigne un circuit ou un symptôme, pas forcément la pièce à remplacer.") }));
+  fermerPdf();
+  $("apercu").replaceChildren(fiche);
+  $("apercu").scrollTo(0, 0);
 }
 
 function afficherApercu(note) {
@@ -188,7 +253,6 @@ function afficherApercu(note) {
 
 /* PDF sur écran tactile : Safari n'affiche que la première page d'un PDF intégré, on dessine donc les pages */
 
-const TACTILE = matchMedia("(pointer: coarse)").matches;
 const ZOOMS = [1, 1.5, 2, 3];
 let pdf = null;
 
@@ -320,11 +384,9 @@ function consultes() {
   }
 }
 
-function memoriser(code, fichier) {
-  const liste = [{ code, fichier }, ...consultes().filter((c) => c.code !== code)].slice(0, 12);
-  try {
-    localStorage.setItem("consultes", JSON.stringify(liste));
-  } catch { /* stockage refusé : la liste reste simplement vide */ }
+function memoriser(code, fichier, marqueDuCode) {
+  const liste = [{ code, fichier, marque: marqueDuCode }, ...consultes().filter((c) => c.code !== code)].slice(0, 12);
+  garderReglage("consultes", JSON.stringify(liste));
   afficherConsultes();
 }
 
@@ -338,14 +400,21 @@ function remplir(id, liste, vide) {
 
 function afficherConsultes() {
   const liste = consultes()
-    .map(({ code, fichier }) => ({ code, note: donnees.notes.find((n) => n.fichier === fichier && n.codes.includes(code)) }))
-    .filter((r) => r.note)
-    .slice(0, 5);
-  remplir("consultes", liste, t("Les codes que vous ouvrez s'affichent ici."));
+    .map(({ code, fichier, marque: m }) => ({
+      code,
+      note: fichier ? donnees.notes.find((n) => n.fichier === fichier && n.codes.includes(code)) : undefined,
+      def: fichier ? undefined : definitionsDuCode.get(code)?.find((d) => d.marque === m),
+    }))
+    .filter((r) => r.note || r.def);
+  remplir("consultes", liste.slice(0, 5), t("Les codes que vous ouvrez s'affichent ici."));
+  // Écran de recherche du téléphone, tant que rien n'est saisi.
+  $("recents").replaceChildren(
+    creer("p", { textContent: liste.length ? t("Derniers codes consultés") : t("Composez le code lu par la valise. Sans lettre, c'est un code P.") }),
+    ...liste.slice(0, 6).map((r, i) => creer("button", { type: "button", textContent: r.code, onclick: () => lire(liste, i) })));
 }
 
 function afficherFamilles(entrees) {
-  const nombre = (l) => entrees.filter((e) => e.code[0] === l).length;
+  const nombre = (l) => new Set(entrees.filter((e) => e.code[0] === l).map((e) => e.code)).size;
   const boutons = Object.entries(FAMILLES).map(([lettre, [nom, detail]], i) => {
     const b = creer("button", { type: "button", className: i ? "" : "ouvert", onclick: () => { filtrer(lettre); $("index").scrollIntoView(); } },
       creer("span", { className: "nom", textContent: t(nom) }),
@@ -359,43 +428,66 @@ function afficherFamilles(entrees) {
   $("familles").replaceChildren(...boutons);
 }
 
-const groupe = (code) =>
-  code.startsWith("P0") ? (GROUPES_P0[code[2]] ? t(GROUPES_P0[code[2]]) : t("Autres codes P0"))
-  : code[0] === "P" ? t("Autres codes motopropulseur")
-  : t(FAMILLES[code[0]][0]);
-
 const ordre = (e) => Object.keys(FAMILLES).indexOf(e.code[0]);
 
-function entreesIndex() {
+function entreesNotes() {
   return donnees.notes
     .flatMap((note) => note.codes.map((code) => ({ note, code })))
     .sort((a, b) => ordre(a) - ordre(b) || a.code.localeCompare(b.code) || a.note.titre.localeCompare(b.note.titre, "fr"));
 }
 
-function filtrer(lettre) {
-  filtre = lettre;
-  const toutes = entreesIndex();
-  const liste = toutes.filter((e) => e.code.startsWith(filtre));
-  $("filtres").replaceChildren(...["", ...Object.keys(FAMILLES)].map((l) => {
-    const b = creer("button", { type: "button", textContent: l ? t(FAMILLES[l][0]) : t("Tous"), onclick: () => filtrer(l) });
-    b.setAttribute("aria-pressed", l === filtre);
+const FILTRES = {
+  "": "Tous", P: "Motopropulseur", C: "Châssis", B: "Carrosserie", U: "Réseau", X: "Constructeur",
+};
+const PORTEES = {
+  "": "Bibliothèque", notes: "Avec une note",
+};
+const PAR_LOT = 80;
+const suite = new IntersectionObserver((vues) => vues.forEach((v) => v.isIntersecting && v.target.click()), { rootMargin: "600px 0px" });
+
+function boutonsFiltre(id, choix, actif, action) {
+  $(id).replaceChildren(...Object.entries(choix).map(([valeur, texte]) => {
+    const b = creer("button", { type: "button", textContent: t(texte), onclick: () => action(valeur) });
+    b.setAttribute("aria-pressed", valeur === actif);
     return b;
   }));
-  const blocs = [];
+}
+
+function filtrer(lettre) {
+  filtre = lettre;
+  const notes = entreesNotes();
+  const toutes = portee === "notes" || !definitions.length ? notes
+    : definitions.filter((d) => pourMarque(d, marque)).map((def) => ({ code: def.code, def }));
+  const liste = toutes.filter((e) => (filtre === "X" ? estConstructeur(e.code) : e.code.startsWith(filtre)));
+  boutonsFiltre("portee", PORTEES, portee, (p) => { portee = p; filtrer(filtre); });
+  boutonsFiltre("filtres", FILTRES, filtre, filtrer);
+
+  // Dix mille lignes d'un coup figeraient un téléphone : la liste s'allonge au défilement.
+  suite.disconnect();
+  const zone = $("liste");
   let courant = "";
-  liste.forEach((e, i) => {
-    if (groupe(e.code) !== courant) {
-      courant = groupe(e.code);
-      blocs.push(creer("h3", { textContent: courant }));
+  let rang = 0;
+  const allonger = () => {
+    const blocs = [];
+    for (const fin = Math.min(rang + PAR_LOT, liste.length); rang < fin; rang++) {
+      const titre = groupe(liste[rang].code);
+      if (titre !== courant) blocs.push(creer("h3", { textContent: (courant = titre) }));
+      blocs.push(ligne(liste[rang], liste, rang));
     }
-    blocs.push(ligne(e, liste, i));
-  });
-  if (!liste.length) blocs.push(creer("p", { textContent: filtre ? t("Aucun code de cette famille dans le dossier.") : t("Aucun code référencé pour l'instant.") }));
-  $("liste").replaceChildren(...blocs);
-  $("total").textContent = t("{0} pour {1}",
-    accorder(new Set(toutes.map((e) => e.code)).size, "{0} code"),
-    accorder(donnees.notes.filter((n) => n.codes.length).length, "{0} note"));
-  window.ScrollTrigger?.refresh();
+    if (rang < liste.length) {
+      const bouton = creer("button", { type: "button", className: "suite", textContent: t("Afficher la suite"), onclick: () => { suite.unobserve(bouton); bouton.remove(); allonger(); } });
+      blocs.push(bouton);
+      suite.observe(bouton);
+    }
+    zone.append(...blocs);
+  };
+  zone.replaceChildren();
+  zone.scrollTo(0, 0);
+  if (liste.length) allonger();
+  else zone.append(creer("p", { textContent: filtre ? t("Aucun code de cette famille.") : t("Aucun code référencé pour l'instant.") }));
+
+  const nombre = (e) => new Set(e.map((x) => x.code)).size.toLocaleString(langue);
+  $("total").textContent = t("{0} codes dans la bibliothèque, {1} avec une note.", definitions.length ? definitionsDuCode.size.toLocaleString(langue) : "…", nombre(notes));
 }
 
 function alerter(...messages) {
@@ -424,7 +516,7 @@ function afficher(nouvelles) {
     .map((note) => ({ note, code: note.codes[0] ?? "" }));
   remplir("modifies", recentes, t("Le dossier ne contient encore aucune note."));
   afficherConsultes();
-  afficherFamilles([...new Set(entreesIndex().map((e) => e.code))].map((code) => ({ code })));
+  afficherFamilles(definitions.length ? [...definitionsDuCode.keys()].map((code) => ({ code })) : entreesNotes());
   filtrer(filtre);
   const garde = choisi;
   chercher();
@@ -510,14 +602,25 @@ function appliquerLangue() {
   document.title = t("Notes techniques");
   textesFixes.forEach((traduireTexte) => traduireTexte());
   document.querySelectorAll("[data-langue]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.langue === langue));
+  $("marque").replaceChildren(
+    creer("option", { value: "", textContent: t("Toutes marques") }),
+    ...Object.entries(MARQUES).map(([cle, [, nom]]) => creer("option", { value: cle, textContent: nom })));
+  $("marque").value = marque;
+  construirePave();
+  choisirClavier(clavierTexte);
   revelerMethode();
 }
 
+$("marque").onchange = () => {
+  marque = $("marque").value;
+  garderReglage("marque", marque);
+  chercher();
+  filtrer(filtre);
+};
+
 document.querySelectorAll("[data-langue]").forEach((b) => (b.onclick = () => {
   langue = b.dataset.langue;
-  try {
-    localStorage.setItem("langue", langue);
-  } catch { /* stockage refusé : le choix vaut pour cette visite */ }
+  garderReglage("langue", langue);
   appliquerLangue();
   afficher(donnees);
 }));
@@ -531,6 +634,7 @@ champ.onkeydown = (e) => {
   e.preventDefault();
   choisi = (choisi + (e.key === "ArrowDown" ? 1 : -1) + nombre) % nombre;
   afficherResultats();
+  $(`resultat-${choisi}`).scrollIntoView({ block: "nearest", behavior: "instant" });
 };
 $("recherche").onsubmit = (e) => {
   e.preventDefault();
@@ -549,7 +653,7 @@ $("lecteur").onclose = () => {
   $("apercu").replaceChildren();
   history.replaceState(null, "", location.pathname);
   // Prêt pour le code suivant : la prochaine frappe remplace l'ancien.
-  if (scrollY < innerHeight / 2) {
+  if (!TACTILE && scrollY < innerHeight / 2) {
     champ.focus({ preventScroll: true });
     champ.select();
   }
@@ -565,15 +669,94 @@ addEventListener("keydown", (e) => {
   }
 });
 
+let dernierIndex = "";
 async function actualiser() {
   try {
-    afficher(await appeler("api/index.json"));
+    const nouvelles = await appeler("api/index.json");
+    // Rien de neuf : on ne touche pas à la page, la liste garde sa position.
+    if (dernierIndex === (dernierIndex = JSON.stringify(nouvelles))) return;
+    afficher(nouvelles);
   } catch (e) {
     alerter(e.message);
   }
 }
 // Une note ajoutée dans le Finder apparaît dès qu'on revient sur la page.
 addEventListener("focus", () => { if (!document.querySelector("dialog[open]")) actualiser(); });
+
+/* Téléphone : pavé de saisie, écrans et clavier */
+
+let clavierTexte = false;
+
+/** Un code mélange lettres et chiffres : ce pavé évite d'alterner entre les deux claviers de l'iPhone. */
+function construirePave() {
+  const ecrire = (valeur) => { champ.value = valeur; chercher(); };
+  const familles = Object.entries(FAMILLES).map(([lettre, [nom, , court]]) => {
+    const b = creer("button", { type: "button", onclick: () => ecrire(lettre + champ.value.replace(/^[PCBU]/i, "")) },
+      creer("b", { textContent: lettre }), creer("span", { textContent: t(court ?? nom) }));
+    b.dataset.famille = lettre;
+    b.setAttribute("aria-pressed", champ.value[0]?.toUpperCase() === lettre);
+    return b;
+  });
+  const touches = [..."123ABC456DEF7890"].map((c) => creer("button", {
+    type: "button", className: /\d/.test(c) ? "chiffre" : "hexa", textContent: c,
+    onclick: () => { if (champ.value.length < 7) ecrire((champ.value || "P") + c); },
+  }));
+  const effacer = creer("button", { type: "button", className: "effacer", onclick: () => ecrire(champ.value.slice(0, -1)) });
+  effacer.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h12v14H9l-6-7zM12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>';
+  effacer.setAttribute("aria-label", t("Effacer le dernier caractère"));
+  $("pave").replaceChildren(creer("div", { className: "familles-pave" }, ...familles), creer("div", { className: "touches" }, ...touches, effacer));
+}
+
+function choisirClavier(texte) {
+  clavierTexte = texte;
+  const pave = TACTILE && TELEPHONE.matches && !texte;
+  document.body.classList.toggle("avec-pave", pave);
+  // En lecture seule, l'iPhone ne sort pas son propre clavier.
+  champ.readOnly = pave;
+  champ.autocapitalize = texte ? "none" : "characters";
+  champ.placeholder = pave || !TELEPHONE.matches ? "P0301" : t("Code ou mots");
+  $("bascule").textContent = texte ? "123" : "ABC";
+  $("bascule").setAttribute("aria-label", texte ? t("Revenir au pavé de codes") : t("Chercher avec des mots"));
+  $("bascule").setAttribute("aria-pressed", texte);
+}
+$("bascule").onclick = () => {
+  choisirClavier(!clavierTexte);
+  champ.value = "";
+  chercher();
+  if (clavierTexte) champ.focus();
+  else champ.blur();
+};
+champ.addEventListener("click", () => { if (champ.readOnly) $("bascule").classList.add("signale"); });
+$("bascule").addEventListener("animationend", () => $("bascule").classList.remove("signale"));
+$("vider").onclick = () => {
+  champ.value = "";
+  chercher();
+  if (!champ.readOnly) champ.focus();
+};
+TELEPHONE.addEventListener("change", () => choisirClavier(clavierTexte));
+
+function montrer(vue) {
+  document.body.dataset.vue = vue;
+  $("onglets").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.vue === vue));
+}
+$("onglets").onclick = (e) => {
+  const vue = e.target.closest("button")?.dataset.vue;
+  if (!vue) return;
+  // Toucher l'onglet déjà ouvert ramène au début, comme dans les applications de l'iPhone.
+  if (vue === document.body.dataset.vue) document.querySelectorAll(".index-liste, .bento, #resultats").forEach((z) => z.scrollTo({ top: 0, behavior: "smooth" }));
+  montrer(vue);
+};
+montrer("recherche");
+
+// L'iPhone pose son clavier par-dessus la page : on réduit l'application à la partie visible.
+const suivreClavier = () => {
+  const v = visualViewport;
+  const ouvert = TELEPHONE.matches && v.scale < 1.01 && innerHeight - v.height > 120;
+  document.body.classList.toggle("clavier-ouvert", ouvert);
+  document.body.style.setProperty("--vue", ouvert ? `${v.height}px` : "");
+  document.body.style.setProperty("--vue-haut", ouvert ? `${v.offsetTop}px` : "");
+};
+if (window.visualViewport) ["resize", "scroll"].forEach((e) => visualViewport.addEventListener(e, suivreClavier));
 
 /* Prise diagnostic : deux rangées de huit broches */
 for (let i = 0; i < 16; i++) {
@@ -592,13 +775,6 @@ function animer() {
   media.add("(prefers-reduced-motion: no-preference)", () => {
     gsap.from(".prise", { xPercent: 18, yPercent: 14, rotation: 6, duration: 1.1, ease: "power3.out" });
     gsap.to(".prise", { yPercent: -18, ease: "none", scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
-  });
-  media.add("(min-width: 761px) and (min-height: 600px)", () => {
-    ScrollTrigger.create({
-      trigger: ".index", pin: ".index-titre", pinSpacing: false, start: "top top",
-      end: () => `+=${Math.max(0, document.querySelector(".index").offsetHeight - document.querySelector(".index-titre").offsetHeight)}`,
-      invalidateOnRefresh: true,
-    });
   });
 }
 
@@ -619,11 +795,15 @@ function revelerMethode() {
   animer();
   appliquerLangue();
   const lien = lireCode(decodeURIComponent(location.hash.slice(1)));
+  // La recherche dans les notes marche tout de suite, la bibliothèque (1,3 Mo) s'ajoute dès qu'elle est lue.
+  const bibliotheque = chargerBibliotheque().catch(() => alerter(t("La bibliothèque de codes n'a pas pu être lue. Rechargez la page.")));
   await actualiser();
+  await bibliotheque;
+  afficher(donnees);
   if (lien?.length >= 5) {
     champ.value = lien;
     chercher();
-    if (resultats.length === 1) lire(resultats, 0);
+    if (resultats.length) lire(resultats, 0);
   }
   // Version en ligne : installable et consultable sans réseau.
   if (donnees.publie && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");

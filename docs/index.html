@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
-<meta name="description" content="Saisir un code erreur, ouvrir la note technique correspondante.">
+<meta name="theme-color" content="#0d1821">
+<meta name="description" content="Saisir un code erreur OBD, lire sa définition et ouvrir la note technique correspondante.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Notes tech.">
@@ -19,15 +19,17 @@
 <script src="gsap.js" defer></script>
 <script src="scrolltrigger.js" defer></script>
 <script src="langues.js" defer></script>
+<script src="bibliotheque.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <main>
   <nav aria-label="Navigation principale">
     <a class="marque" href="#saisie">Notes techniques</a>
-    <a href="#index">Index</a>
-    <button type="button" data-action="referencer" class="local">Référencer</button>
-    <button type="button" data-action="dossier" class="local">Dossier</button>
+    <a class="bureau" href="#index">Index</a>
+    <button type="button" data-action="referencer" class="local bureau">Référencer</button>
+    <button type="button" data-action="dossier" class="local bureau">Dossier</button>
+    <label class="marque-choix"><span class="invisible">Marque du véhicule</span><select id="marque"></select></label>
     <div class="langues" role="group" aria-label="Langue">
       <button type="button" data-langue="fr" lang="fr" title="Français" aria-pressed="true">FR</button>
       <button type="button" data-langue="en" lang="en" title="English" aria-pressed="false">EN</button>
@@ -42,19 +44,23 @@
       <g id="broches"></g>
     </svg>
     <div class="hero-texte">
-      <h1>Tapez le code, <span class="voyant" aria-hidden="true"><svg viewBox="0 0 64 40"><path d="M14 13h8V8h-6V4h18v4h-6v5h10l5 5h6v-5h7v20h-7v-5h-5l-6 7H20l-6-6H9v5H5V15h4v5h5z"/></svg></span> ouvrez la note</h1>
+      <h1>Tapez le code, <span class="voyant" aria-hidden="true"><svg viewBox="0 0 64 40"><path d="M14 13h8V8h-6V4h18v4h-6v5h10l5 5h6v-5h7v20h-7v-5h-5l-6 7H20l-6-6H9v5H5V15h4v5h5z"/></svg></span> lisez le défaut</h1>
       <form id="recherche" role="search" autocomplete="off">
         <label for="code" class="invisible">Code erreur</label>
         <input id="code" type="text" placeholder="P0301" maxlength="40" autofocus autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" role="combobox" aria-expanded="false" aria-controls="resultats" aria-autocomplete="list">
+        <button type="button" id="vider" aria-label="Vider la saisie" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+        <button type="button" id="bascule" aria-pressed="false"></button>
         <div class="boutons">
-          <button type="submit" class="plein">Ouvrir la note</button>
+          <button type="submit" class="plein">Ouvrir</button>
           <a class="contour" href="#index">Parcourir l'index</a>
         </div>
       </form>
       <div class="reponse">
+        <div id="recents"></div>
         <p id="message" role="status"></p>
-        <ul id="resultats" role="listbox" aria-label="Notes trouvées"></ul>
+        <ul id="resultats" role="listbox" aria-label="Codes et notes trouvés"></ul>
       </div>
+      <div class="pave" id="pave" role="group" aria-label="Pavé de saisie du code"></div>
     </div>
   </section>
 
@@ -90,6 +96,7 @@
     <div class="index-titre">
       <h2>Tous les codes</h2>
       <p id="total"></p>
+      <div class="filtres" id="portee" role="group" aria-label="Contenu de la liste"></div>
       <div class="filtres" id="filtres" role="group" aria-label="Filtrer par famille"></div>
     </div>
     <div class="index-liste" id="liste"></div>
@@ -102,21 +109,29 @@
       <a class="contour" href="#saisie">Chercher un autre code</a>
     </div>
   </footer>
+
+  <div class="onglets" id="onglets" role="group" aria-label="Écrans de l'application">
+    <button type="button" data-vue="recherche" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Recherche</span></button>
+    <button type="button" data-vue="codes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg><span>Codes</span></button>
+    <button type="button" data-vue="notes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6zM9 12h6M9 16h6"/></svg><span>Notes</span></button>
+  </div>
 </main>
 
 <dialog id="lecteur" aria-labelledby="lecteur-titre">
   <header>
     <p class="code" id="lecteur-code"></p>
     <h2 id="lecteur-titre"></h2>
+  </header>
+  <div id="apercu"></div>
+  <div class="actions">
     <div class="defile" id="defile">
-      <button type="button" id="precedente" aria-label="Note précédente"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
+      <button type="button" id="precedente" aria-label="Précédent"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
       <span id="rang"></span>
-      <button type="button" id="suivante" aria-label="Note suivante"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
+      <button type="button" id="suivante" aria-label="Suivant"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button>
     </div>
     <button type="button" id="externe" class="contour local">Ouvrir le fichier</button>
     <button type="button" id="fermer" class="plein" autofocus>Fermer</button>
-  </header>
-  <div id="apercu"></div>
+  </div>
   <div class="zoom" id="zoom" hidden>
     <button type="button" id="reduire" aria-label="Réduire"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
     <button type="button" id="agrandir" aria-label="Agrandir"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>

@@ -1,8 +1,8 @@
 "use strict";
 
 // Ces deux valeurs sont remplies par `notes-techniques --exporter`.
-const VERSION = "2f51612209b31c01";
-const FICHIERS = ["./", "style.css", "langues.js", "app.js", "gsap.js", "scrolltrigger.js", "pdf.mjs", "pdf.worker.mjs", "jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "geist.woff2", "geist-mono.woff2", "manifest.webmanifest", "icone-180.png", "icone-192.png", "icone-512.png"];
+const VERSION = "d9b397424e0fcb80";
+const FICHIERS = ["./", "style.css", "langues.js", "app.js", "bibliotheque.js", "codes.csv", "gsap.js", "scrolltrigger.js", "pdf.mjs", "pdf.worker.mjs", "jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "geist.woff2", "geist-mono.woff2", "manifest.webmanifest", "icone-180.png", "icone-192.png", "icone-512.png"];
 const APPLI = `appli-${VERSION}`;
 const NOTES = "notes";
 

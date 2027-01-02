@@ -8,12 +8,12 @@ const page = lire("interface/index.html").split("<body>")[1].replace(/<div class
 for (const [, s] of page.matchAll(/>([^<>]+)</g)) if (s.trim()) textes.add(s.trim());
 for (const [, s] of lire("interface/index.html").matchAll(/aria-label="([^"]+)"/g)) textes.add(s);
 
-const app = lire("interface/app.js");
+const app = lire("interface/bibliotheque.js") + lire("interface/app.js");
 for (const [, s] of app.matchAll(/\bt\("([^"]+)"/g)) textes.add(s);
 for (const [, s] of app.matchAll(/accorder\([^;]*?"(\{0\} \w+)"/g)) textes.add(s).add(`${s}s`);
 // Tables de familles et de groupes
-for (const bloc of app.matchAll(/const (?:FAMILLES|GROUPES_P0) = \{([\s\S]*?)\n\};/g))
-  for (const [, s] of bloc[1].matchAll(/"([^"]+)"/g)) textes.add(s);
+for (const bloc of app.matchAll(/const (?:FAMILLES|GROUPES_P0|FILTRES|PORTEES) = \{([\s\S]*?)\n\};/g))
+  for (const [, s] of bloc[1].replaceAll(`"":`, "").matchAll(/"([^"]+)"/g)) textes.add(s);
 for (const f of ["src/main.rs", "src/index.rs"])
   for (const [, s] of lire(f).matchAll(/Message::new\(\s*"([^"]+)"/g)) textes.add(s);
 

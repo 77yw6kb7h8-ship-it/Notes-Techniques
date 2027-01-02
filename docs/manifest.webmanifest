@@ -1,14 +1,14 @@
 {
   "name": "Notes techniques",
   "short_name": "Notes tech.",
-  "description": "Saisir un code erreur, ouvrir la note technique.",
+  "description": "Saisir un code erreur, lire sa définition, ouvrir la note technique.",
   "lang": "fr",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "theme_color": "#0d1821",
   "icons": [
     { "src": "icone-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icone-512.png", "sizes": "512x512", "type": "image/png" },

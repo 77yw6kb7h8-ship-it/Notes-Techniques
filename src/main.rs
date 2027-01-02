@@ -32,6 +32,8 @@ const APPLICATION: &[(&str, &str, &[u8])] = fichiers![
     "style.css", "text/css; charset=utf-8", "style.css";
     "langues.js", JS, "langues.js";
     "app.js", JS, "app.js";
+    "bibliotheque.js", JS, "bibliotheque.js";
+    "codes.csv", "text/csv; charset=utf-8", "codes.csv";
     "gsap.js", JS, "vendor/gsap.min.js";
     "scrolltrigger.js", JS, "vendor/ScrollTrigger.min.js";
     "pdf.mjs", JS, "vendor/pdf/pdf.min.mjs";
